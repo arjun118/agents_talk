@@ -1,0 +1,29 @@
+[project]
+name = "jarvis-ultron-a2a"
+version = "0.1.0"
+description = "Two independent A2A peers: Jarvis and Ultron"
+requires-python = ">=3.11"
+dependencies = [
+  "a2a-sdk[http-server]>=1.0,<2",
+  "langchain>=1.0,<2",
+  "langchain-groq>=1.2,<2",
+  "crewai[openai]>=1.15,<2",
+  "python-dotenv>=1.0,<2",
+  "fastapi>=0.115,<1",
+  "starlette>=0.37",
+  "httpx>=0.27",
+  "uvicorn[standard]>=0.29",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+package = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/peer", "src/jarvis", "src/ultron"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/jarvis/static/index.html" = "jarvis/static/index.html"

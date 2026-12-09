@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis ↔ Ultron</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #111318; color: #e8eaf0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    .layout { display: grid; grid-template-columns: 300px 1fr; min-height: 100vh; }
+    aside { border-right: 1px solid #292d36; background: #171a21; padding: 22px 16px; }
+    h1 { font-size: 17px; margin: 0 0 18px; letter-spacing: .02em; }
+    .new { width: 100%; padding: 11px 12px; border: 1px solid #3b4250; border-radius: 9px; background: #232833; color: #fff; font-weight: 650; cursor: pointer; }
+    .new:hover { background: #2d3442; }
+    .history { display: grid; gap: 6px; margin-top: 18px; }
+    .history button { text-align: left; color: #cbd0da; border: 0; border-radius: 8px; background: transparent; padding: 10px; cursor: pointer; }
+    .history button:hover, .history button.active { background: #262b35; }
+    .history .topic { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+    .history small { display: block; margin-top: 5px; color: #858d9c; }
+    main { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; height: 100vh; }
+    header { padding: 20px 28px; border-bottom: 1px solid #292d36; }
+    header h2 { font-size: 15px; margin: 0; font-weight: 650; }
+    header p { color: #939baa; font-size: 12px; margin: 6px 0 0; }
+    #messages { overflow: auto; padding: 28px max(22px, calc((100% - 850px)/2)); }
+    .welcome { margin: 15vh auto 0; max-width: 520px; text-align: center; color: #a5adbb; }
+    .welcome h3 { color: #e8eaf0; font-size: 22px; }
+    .bubble { max-width: 82%; margin: 14px 0; padding: 13px 16px; border-radius: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .bubble .speaker { color: #9ea7b8; font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; margin-bottom: 6px; }
+    .bubble.jarvis { margin-left: auto; background: #27364b; border: 1px solid #354a66; }
+    .bubble.ultron { margin-right: auto; background: #252a32; border: 1px solid #363c47; }
+    .bubble.summary { margin: 24px auto; max-width: 720px; background: #25352f; border: 1px solid #385447; }
+    .composer { border-top: 1px solid #292d36; padding: 16px 22px 20px; }
+    form { display: flex; gap: 10px; max-width: 900px; margin: auto; }
+    textarea { flex: 1; resize: vertical; min-height: 48px; max-height: 160px; padding: 13px; border: 1px solid #3a404c; border-radius: 10px; background: #1a1d24; color: #f3f4f7; font: inherit; }
+    form button { border: 0; border-radius: 10px; padding: 0 18px; background: #5d7be2; color: white; font-weight: 700; cursor: pointer; }
+    form button:disabled { opacity: .55; cursor: wait; }
+    #notice { max-width: 900px; margin: 8px auto 0; min-height: 18px; color: #e0aa75; font-size: 12px; }
+    @media (max-width: 700px) { .layout { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid #292d36; padding: 12px; } aside h1 { display: inline-block; margin: 0 12px 0 0; } .new { width: auto; } .history { display: flex; overflow-x: auto; margin-top: 10px; } .history button { min-width: 180px; } main { height: calc(100vh - 170px); } header { padding: 14px 18px; } #messages { padding: 18px; } .bubble { max-width: 94%; } }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside>
+      <h1>Jarvis <span style="color:#7888b8">↔</span> Ultron</h1>
+      <button class="new" id="newDiscussion">＋ New discussion</button>
+      <nav class="history" id="history" aria-label="Past discussions"></nav>
+    </aside>
+    <main>
+      <header><h2 id="title">Discussion monitor</h2><p id="status">Enter a topic to start a live conversation.</p></header>
+      <section id="messages" aria-live="polite">
+        <div class="welcome"><h3>Give them something to discuss</h3><p>Jarvis and Ultron will exchange turns over A2A. The conversation is saved locally so you can come back to it.</p></div>
+      </section>
+      <div class="composer">
+        <form id="composer"><textarea id="topic" aria-label="Discussion topic" placeholder="What should Jarvis and Ultron discuss?" required></textarea><button id="send" type="submit">Start</button></form>
+        <div id="notice" role="status"></div>
+      </div>
+    </main>
+  </div>
+  <script>
+    const historyEl = document.querySelector('#history');
+    const messagesEl = document.querySelector('#messages');
+    const titleEl = document.querySelector('#title');
+    const statusEl = document.querySelector('#status');
+    const noticeEl = document.querySelector('#notice');
+    const sendEl = document.querySelector('#send');
+    let selectedId = null;
+    let refreshTimer = null;
+    let lastRendered = '';
+
+    function bubble(role, text, kind = role.toLowerCase()) {
+      const el = document.createElement('article');
+      el.className = `bubble ${kind}`;
+      const speaker = document.createElement('div');
+      speaker.className = 'speaker';
+      speaker.textContent = role;
+      const body = document.createElement('div');
+      body.textContent = text;
+      el.append(speaker, body);
+      messagesEl.append(el);
+    }
+
+    async function loadHistory() {
+      const response = await fetch('/api/conversations');
+      const items = await response.json();
+      historyEl.replaceChildren();
+      for (const item of items) {
+        const button = document.createElement('button');
+        button.className = item.id === selectedId ? 'active' : '';
+        const label = document.createElement('span');
+        label.className = 'topic';
+        label.textContent = item.topic || 'Untitled discussion';
+        const meta = document.createElement('small');
+        meta.textContent = `${item.status} · ${item.turn_count} turns`;
+        button.append(label, meta);
+        button.addEventListener('click', () => selectConversation(item.id));
+        historyEl.append(button);
+      }
+    }
+
+    async function selectConversation(id) {
+      selectedId = id;
+      lastRendered = '';
+      await loadHistory();
+      await loadConversation();
+      if (refreshTimer) clearInterval(refreshTimer);
+      refreshTimer = setInterval(loadConversation, 1200);
+    }
+
+    async function loadConversation() {
+      if (!selectedId) return;
+      const response = await fetch(`/api/conversations/${encodeURIComponent(selectedId)}`);
+      if (!response.ok) return;
+      const data = await response.json();
+      titleEl.textContent = data.topic;
+      statusEl.textContent = data.status === 'running' ? 'Agents are discussing…' : `Discussion ${data.status}`;
+      const signature = JSON.stringify(data);
+      if (signature === lastRendered) return;
+      lastRendered = signature;
+      messagesEl.replaceChildren();
+      for (const turn of data.turns) bubble(turn.role, turn.content);
+      if (data.summary) bubble('Jarvis · Summary', data.summary, 'summary');
+      if (data.error) bubble('Error', data.error, 'summary');
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      await loadHistory();
+    }
+
+    document.querySelector('#newDiscussion').addEventListener('click', () => {
+      selectedId = null;
+      lastRendered = '';
+      if (refreshTimer) clearInterval(refreshTimer);
+      titleEl.textContent = 'New discussion';
+      statusEl.textContent = 'Enter a topic to start a live conversation.';
+      messagesEl.innerHTML = '<div class="welcome"><h3>What should they discuss?</h3><p>Use any topic or question. The transcript will appear here as each A2A turn completes.</p></div>';
+      document.querySelector('#topic').focus();
+    });
+
+    document.querySelector('#composer').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const input = document.querySelector('#topic');
+      const topic = input.value.trim();
+      if (!topic) return;
+      sendEl.disabled = true;
+      noticeEl.textContent = 'Starting discussion…';
+      try {
+        const response = await fetch('/api/discussions', {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({topic})
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Could not start discussion.');
+        input.value = '';
+        noticeEl.textContent = '';
+        await selectConversation(result.id);
+      } catch (error) {
+        noticeEl.textContent = error.message;
+      } finally {
+        sendEl.disabled = false;
+      }
+    });
+
+    loadHistory().catch(error => noticeEl.textContent = error.message);
+    setInterval(() => loadHistory().catch(() => {}), 4000);
+  </script>
+</body>
+</html>
